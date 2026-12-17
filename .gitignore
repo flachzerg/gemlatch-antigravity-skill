@@ -1,0 +1,12 @@
+# Local secrets and runtime state (never commit)
+secret.key
+*.key
+*.pem
+ngrok-domain.txt
+offload-enabled
+usage-log.jsonl
+project-chats.json
+.mcp-trash/
+.gemlatch/
+.DS_Store
+Thumbs.db
