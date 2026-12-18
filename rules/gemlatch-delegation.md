@@ -16,7 +16,7 @@ description: "On-demand GemLatch offload rule for Antigravity: run locally by de
 
 - Tasks requiring `<= 2` tool calls or key architectural decisions stay in the main agent.
 - Heavy tasks (`>= 3` tool calls: codebase recon, multi-file edits, batch tests) delegate to Gemini Web:
-  1. Start with `-Template recon` for read-only exploration (0 Allow popups) to locate files, lines, and edge cases.
+  1. Start with `-Template recon` for read-only exploration to locate files, lines, and edge cases. Gemini can still ask for tool confirmation.
   2. Use `-Template build` for focused edits, batching changes into minimal `safe_patch` calls with server-side `-Acceptance` commands.
 
 ## Single-Turn Dispatch (Always Fresh Chat per Task)

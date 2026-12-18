@@ -37,7 +37,7 @@ All 4 conditions are required for `</> Developer Mode` to appear in Gemini Web:
 4. **Activity**: **Gemini Apps Activity** enabled (`myactivity.google.com/product/gemini`).
 
 Additional local requirements:
-- `gemlatch.exe` (v0.6.7+ from `DicSeek/gemlatch` Releases) in `%USERPROFILE%\.local\bin\`.
+- `gemlatch.exe` (v0.7.1 or later) in `%USERPROFILE%\.local\bin\`. After upgrading, refresh and re-save the Custom MCP App schema in Gemini Developer Mode to pick up the `get_pending_task` approval fix. See the [v0.7.1 release notes](https://github.com/DicSeek/gemlatch/pull/40).
 - Public trusted HTTPS tunnel (`ngrok` with a free static domain, or `cloudflared` Named Tunnel).
 - Dedicated Chromium browser (Chrome or Edge) launched with `--remote-debugging-port=9229 --user-data-dir="%USERPROFILE%\.gemlatch-chrome-profile"`.
 
@@ -63,7 +63,7 @@ Additional local requirements:
      - **Name**: `gemlatch`
      - **Transport**: `Streamable HTTP`
      - **Client ID / Client Secret**: leave **blank**
-   - Verify 10 tools are discovered, then run:
+   - Verify Gemini discovers the tools enabled by the gateway, then run:
      ```powershell
      gemlatch doctor --port 3006 --cdp-port 9229
      ```
@@ -98,7 +98,7 @@ try {
 }
 ```
 What `gemlatch-t3.ps1` handles automatically:
-- Auto-starts detached gateway (`3006`) and ngrok (`4040`) if stopped.
+- Auto-starts detached gateway (`3006`) and ngrok (`4040`) if stopped. A new gateway starts with delegation, shell execution, unrestricted filesystem access, and image reading enabled. An existing listener keeps its current settings.
 - Hot-switches gateway workspace to `-TargetDir`.
 - Prepends `[Project: <folder-name>]` to the prompt for visual organization in Gemini Web.
 - Appends telemetry to `%USERPROFILE%\.config\gemlatch\usage-log.jsonl` and indexes `chat_url` by project in `%USERPROFILE%\.config\gemlatch\project-chats.json`.
@@ -118,5 +118,5 @@ gemlatch-usage.ps1 -Json
 
 - **Never** commit or print `secret.key`, ngrok authtokens, Cloudflare credential JSONs, or full `https://<domain>/mcp/<key>` URLs.
 - **Always** keep `allowlist.toml` and `secret.key` outside every target repository (`--root`).
-- **Never** automate clicking Google's native `Allow / Deny` write-confirmation cards. Read-only tools may be granted `Always allow` once by the user; write operations (`safe_patch`) must be approved manually.
+- **Never** automate clicking Gemini tool confirmation cards. Gemini can prompt for both read and write tools. Treat `Always allow`, when offered, as a permission preference. Follow Gemini's manual confirmation prompts for writes. See [Gemini custom app permissions](https://support.google.com/gemini/answer/17209137?hl=en).
 - Rotate `secret.key` immediately if the full MCP URL is ever exposed: stop `gemlatch`, delete `secret.key`, restart gateway, and update the Server URL in Gemini Developer Mode.

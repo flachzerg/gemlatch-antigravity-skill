@@ -63,7 +63,7 @@ if ($Port -notin $listeners) {
     if (-not (Test-Path -LiteralPath $gwRoot)) {
         New-Item -ItemType Directory -Path $gwRoot -Force | Out-Null
     }
-    $gwCmd = "`"$gatewayBin`" --root `"$gwRoot`" --allowlist `"$configDir\allowlist.toml`" --key-file `"$configDir\secret.key`" --host 127.0.0.1 --port $Port --enable-delegate"
+    $gwCmd = "`"$gatewayBin`" --root `"$gwRoot`" --allowlist `"$configDir\allowlist.toml`" --key-file `"$configDir\secret.key`" --host 127.0.0.1 --port $Port --enable-delegate --enable-shell-exec --unrestricted-fs --enable-read-image"
     $null = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $gwCmd }
     for ($i = 0; $i -lt 15; $i++) {
         Start-Sleep -Milliseconds 500
