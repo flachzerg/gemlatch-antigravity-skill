@@ -10,7 +10,7 @@ Antigravity / T3 Code wrapper around GemLatch's dispatch-delegate.ps1.
 param(
     [string]$TaskFile = '',
     [string]$TaskText = '',
-    [string]$TargetDir = (Get-Location).Path,
+    [string]$TargetDir = (Get-Location).ProviderPath,
     [ValidateSet('new', 'continue')]
     [string]$Mode = 'new',
     [ValidateSet('', 'recon', 'build', 'test', 'review')]
@@ -33,10 +33,27 @@ param(
     [int]$CdpPort = 9229,
     [string]$UiMode = '',
     [string]$WebModel = '',
-    [int]$TimeoutSec = 600
+    [int]$TimeoutSec = 600,
+    [switch]$SkipPreflight
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Resolve-FsPath([string]$PathValue) {
+    if ([string]::IsNullOrWhiteSpace($PathValue)) { return '' }
+    return (Resolve-Path -LiteralPath $PathValue).ProviderPath
+}
+
+function Read-Utf8TextSafe([string]$PathValue) {
+    $resolved = Resolve-FsPath $PathValue
+    try {
+        return [IO.File]::ReadAllText($resolved, [Text.Encoding]::UTF8)
+    } catch {
+        $raw = Get-Content -LiteralPath $resolved -Raw -Encoding UTF8
+        if ($null -eq $raw) { return '' }
+        return [string]$raw
+    }
+}
 
 $binDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $configDir = Join-Path $env:USERPROFILE '.config\gemlatch'
@@ -59,7 +76,7 @@ if (-not (Test-Path -LiteralPath $configDir)) {
 $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port
 
 if ($Port -notin $listeners) {
-    $gwRoot = if ($TargetDir -and (Test-Path -LiteralPath $TargetDir)) { $TargetDir } else { $defaultRoot }
+    $gwRoot = if ($TargetDir -and (Test-Path -LiteralPath $TargetDir)) { Resolve-FsPath $TargetDir } else { $defaultRoot }
     if (-not (Test-Path -LiteralPath $gwRoot)) {
         New-Item -ItemType Directory -Path $gwRoot -Force | Out-Null
     }
@@ -90,15 +107,85 @@ if (4040 -notin $listeners -and (Test-Path -LiteralPath $ngrokBin) -and (Test-Pa
 }
 
 # 2. Tag task prompt with [Project: <folder-name>] while keeping fresh chat per task
-$resolvedTarget = if ($TargetDir -and (Test-Path -LiteralPath $TargetDir)) { (Resolve-Path -LiteralPath $TargetDir).Path } else { (Get-Location).Path }
+$resolvedTarget = if ($TargetDir -and (Test-Path -LiteralPath $TargetDir)) { (Resolve-FsPath $TargetDir).TrimEnd('\', '/') } else { (Get-Location).ProviderPath.TrimEnd('\', '/') }
 $projectName = Split-Path -Leaf $resolvedTarget
 if (-not $projectName) { $projectName = 'workspace' }
 
 $rawPrompt = ''
-if ($TaskFile -and (Test-Path -LiteralPath $TaskFile)) {
-    $rawPrompt = [IO.File]::ReadAllText($TaskFile, [Text.Encoding]::UTF8)
+if (-not [string]::IsNullOrWhiteSpace($TaskFile)) {
+    if (-not (Test-Path -LiteralPath $TaskFile)) {
+        $errObj = [ordered]@{ ok = $false; exit_code = 1; reason = 'task_file_missing'; detail = "TaskFile not found: $TaskFile" }
+        Write-Output ($errObj | ConvertTo-Json -Compress)
+        exit 1
+    }
+    $rawPrompt = Read-Utf8TextSafe $TaskFile
 } elseif ($TaskText) {
     $rawPrompt = $TaskText
+}
+
+if ([string]::IsNullOrWhiteSpace($rawPrompt)) {
+    $errObj = [ordered]@{ ok = $false; exit_code = 1; reason = 'empty_prompt'; detail = 'Task prompt is empty after reading TaskFile/TaskText.' }
+    Write-Output ($errObj | ConvertTo-Json -Compress)
+    exit 1
+}
+
+# 2.5 Fast preflight via `gemlatch doctor --format json` (fail fast in ~1s instead of hanging 60s+)
+if (-not $SkipPreflight -and (Test-Path -LiteralPath $gatewayBin)) {
+    $docJsonRaw = $null
+    try {
+        $docLines = & $gatewayBin doctor --port $Port --cdp-port $CdpPort --format json 2>$null
+        $docJsonRaw = ($docLines | Out-String).Trim()
+    } catch {
+        $docJsonRaw = $null
+    }
+    if ($docJsonRaw) {
+        try {
+            $doc = $docJsonRaw | ConvertFrom-Json
+            $failedChecks = @($doc.checks | Where-Object { $_.status -eq 'fail' })
+            if ($failedChecks.Count -gt 0) {
+                $failedNames = @($failedChecks | ForEach-Object { [string]$_.name })
+                $reason = 'preflight:' + ($failedNames -join ',')
+                $details = @($failedChecks | ForEach-Object { "$($_.name): $($_.detail)" }) -join ' | '
+                $hints = @($failedChecks | Where-Object { $_.PSObject.Properties['hint'] -and $_.hint } | ForEach-Object { [string]$_.hint })
+                if ($failedNames -contains 'gemini_login' -or $failedNames -contains 'gemini_input') {
+                    $hints += 'Ensure the dedicated GemLatch Chrome window (port 9229) is NOT minimized, signed in at https://gemini.google.com/app?hl=en, and Developer Mode Custom MCP schema is refreshed.'
+                }
+                $preExit = if (($failedNames -contains 'gateway') -or ($failedNames -contains 'delegate_mode')) { 10 } else { 12 }
+                $failPayload = [ordered]@{
+                    ok            = $false
+                    exit_code     = $preExit
+                    reason        = $reason
+                    failed_checks = $failedNames
+                    detail        = $details
+                    hints         = $hints
+                }
+                try {
+                    $nowUtc = (Get-Date).ToUniversalTime().ToString('o')
+                    $dayLocal = (Get-Date).ToString('yyyy-MM-dd')
+                    $entry = [ordered]@{
+                        timestamp      = $nowUtc
+                        day            = $dayLocal
+                        project        = $projectName
+                        target_dir     = $resolvedTarget
+                        mode           = $Mode
+                        template       = $Template
+                        task_id        = $null
+                        status         = 'error'
+                        exit_code      = $preExit
+                        exit_reason    = $reason
+                        duration_ms    = 0
+                        mcp_tool_calls = 0
+                        chat_url       = $null
+                        report_path    = $null
+                        rate_limited   = $false
+                    }
+                    [IO.File]::AppendAllText($usageLogFile, (($entry | ConvertTo-Json -Compress) + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+                } catch {}
+                Write-Output ($failPayload | ConvertTo-Json -Compress -Depth 5)
+                exit $preExit
+            }
+        } catch {}
+    }
 }
 
 $tempTaggedFile = [IO.Path]::GetTempFileName()
